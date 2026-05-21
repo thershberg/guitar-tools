@@ -335,8 +335,8 @@ async function initAudio() {
     const stream = await navigator.mediaDevices.getUserMedia({audio:true,video:false});
     const src = S.audioCtx.createMediaStreamSource(stream);
     S.analyser = S.audioCtx.createAnalyser();
-    S.analyser.fftSize = 4096;
-    S.analyser.smoothingTimeConstant = 0.5;
+    S.analyser.fftSize = 8192;
+    S.analyser.smoothingTimeConstant = 0.3;
     src.connect(S.analyser);
     S.micOk = true;
     document.getElementById('mic-dot').style.background = 'var(--dgreen)';
@@ -406,33 +406,69 @@ function closestString(freq) {
 function computeChroma() {
   const N = S.analyser.fftSize;
   const buf = new Float32Array(S.analyser.frequencyBinCount);
-  S.analyser.getFloatFrequencyData(buf);  // dB
+  S.analyser.getFloatFrequencyData(buf);
   const sr = S.audioCtx.sampleRate;
   const chroma = new Float32Array(12);
+
   for (let i = 0; i < buf.length; i++) {
     const f = i * sr / N;
-    if (f < 80 || f > 2200) continue;
-    const mag = Math.pow(10, buf[i]/20);
-    const midi_f = 69 + 12*Math.log2(f/A4);
-    const pc = ((Math.round(midi_f)%12)+12)%12;
-    chroma[pc] += mag * mag;
+    if (f < 80 || f > 3000) continue;
+    // Convert dB to linear power, floor at -80dB
+    const mag = Math.pow(10, Math.max(buf[i], -80) / 20);
+
+    // Frequency weighting: de-emphasise muddy bass, boost mid guitar range
+    let w = 1.0;
+    if      (f < 150)  w = 0.25;
+    else if (f < 250)  w = 0.6;
+    else if (f > 2200) w = 0.4;
+
+    // Fractional pitch class with Gaussian soft-bin (width ~0.4 semitones)
+    const midi_f  = 69 + 12 * Math.log2(f / A4);
+    const pc_f    = ((midi_f % 12) + 12) % 12;
+    const pc_near = Math.round(pc_f) % 12;
+    const diff    = pc_f - Math.round(pc_f);
+    const softW   = Math.exp(-diff * diff * 6);
+
+    chroma[pc_near] += mag * mag * w * softW;
   }
+
   const norm = Math.hypot(...chroma);
-  if (norm > 0) chroma.forEach((_,i) => chroma[i] /= norm);
+  if (norm > 0) chroma.forEach((_, i) => chroma[i] /= norm);
   return chroma;
 }
 
+// Rolling chroma smoother — averages last N frames
+const _chromaHist = [];
+function smoothedChroma() {
+  const c = computeChroma();
+  _chromaHist.push(c);
+  if (_chromaHist.length > 8) _chromaHist.shift();
+  const avg = new Float32Array(12);
+  _chromaHist.forEach(h => h.forEach((v, i) => avg[i] += v));
+  avg.forEach((_, i) => avg[i] /= _chromaHist.length);
+  const norm = Math.hypot(...avg);
+  if (norm > 0) avg.forEach((_, i) => avg[i] /= norm);
+  return avg;
+}
+
 function detectChord(chroma) {
-  let best = '--', bestScore = 0;
+  let best = '--', bestScore = -Infinity;
   const scores = [];
   for (const [name, tmpl] of Object.entries(TEMPLATES)) {
+    // Reward: dot product of chroma vs template
     let dot = 0;
-    for (let i=0;i<12;i++) dot += chroma[i]*tmpl[i];
-    scores.push([name, dot]);
-    if (dot > bestScore) { bestScore = dot; best = name; }
+    for (let i = 0; i < 12; i++) dot += chroma[i] * tmpl[i];
+    // Penalty: chord tones that should be present but are weak
+    let penalty = 0;
+    for (let i = 0; i < 12; i++) {
+      if (tmpl[i] > 0 && chroma[i] < 0.08) penalty += 0.04;
+    }
+    const score = dot - penalty;
+    scores.push([name, score]);
+    if (score > bestScore) { bestScore = score; best = name; }
   }
-  scores.sort((a,b) => b[1]-a[1]);
-  return { chord: best, conf: bestScore, top3: scores.slice(0,3).map(s=>s[0]) };
+  scores.sort((a, b) => b[1] - a[1]);
+  return { chord: best, conf: Math.max(0, bestScore), top3: scores.slice(0, 3).map(s => s[0]) };
 }
 
 function pitchClassNames(chroma, thresh=0.25) {
@@ -593,7 +629,7 @@ function startTunerLoop() {
         playInTuneBeep();
         S.beeped = true;
       }
-      if (S.inTuneFrames === 12 && S.lockedStr < 0) {
+      if (S.inTuneFrames === 38 && S.lockedStr < 0) {
         S.strDone[activeStr] = true;
         refreshStringRow(guessedStr);
         const allDone = S.strDone.slice(0, S.tuning.length).every(Boolean);
@@ -619,6 +655,7 @@ function startChordLoop() {
     let rms = 0;
     for (let i=0;i<buf.length;i++) rms+=buf[i]*buf[i];
     if (Math.sqrt(rms/buf.length) < 0.01) {
+      _chromaHist.length = 0;
       document.getElementById('chord-name').textContent = '--';
       document.getElementById('chord-full').textContent = 'play a chord';
       document.getElementById('conf-fill').style.width = '0%';
@@ -627,7 +664,7 @@ function startChordLoop() {
       document.getElementById('chord-notes').textContent = '—';
       return;
     }
-    const chroma = computeChroma();
+    const chroma = smoothedChroma();
     const {chord, conf, top3} = detectChord(chroma);
     const qual = chord.replace(/^[A-G]#?/, '');
     const root = chord.slice(0, chord.length - qual.length);
