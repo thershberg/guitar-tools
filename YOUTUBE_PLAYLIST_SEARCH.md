@@ -109,7 +109,7 @@ too, visit [myaccount.google.com/permissions](https://myaccount.google.com/permi
 
 ---
 
-## 4. The PLAYLISTS tab
+## 4. The PLAYLISTS tab (on a computer)
 
 Google refuses OAuth from `file://`, so the page has to be served:
 
@@ -129,17 +129,58 @@ to Google's own API. If your library exceeds the ~5 MB storage limit,
 descriptions are shortened automatically and the status line says so.
 **SIGN OUT / CLEAR** wipes the local index and revokes the token.
 
-To use it from your phone you'll need HTTPS (Google requires it for
-non-localhost origins) — `ngrok`, `cloudflared`, or GitHub Pages all work; add
-whatever origin you end up with to the client's *Authorized JavaScript origins*.
-
 Sign-in only happens when you tap SYNC — Google's script isn't loaded
 otherwise, so the tuner, chord detector, and metronome keep working with no
 network at all.
 
 ---
 
-## 5. How searching works
+## 5. On your phone
+
+Google only allows OAuth from `localhost` or **HTTPS**, so the page has to be
+hosted. This repo is public and already has GitHub Pages available, which makes
+it a two-toggle job:
+
+1. **Get the code onto the branch Pages serves.** Pages publishes one branch —
+   normally `main` — so merge the feature branch first.
+2. **Settings → Pages** → *Source: Deploy from a branch* → **main** / **/ (root)**
+   → Save. A minute later the app is at:
+
+   ```
+   https://thershberg.github.io/guitar-tools/
+   ```
+
+   (`index.html` redirects to `guitar_tools.html`, so the short URL is enough.)
+3. **Authorise the origin.** In the Google Cloud Console, open your **Web
+   application** OAuth client and add to *Authorized JavaScript origins*:
+
+   ```
+   https://thershberg.github.io
+   ```
+
+   Origin only — no path, no trailing slash. Sign-in fails with
+   `redirect_uri_mismatch` / `origin mismatch` until this is saved, and Google
+   can take a few minutes to apply it.
+4. On the phone, open the URL, go to **PLAYLISTS → SETUP**, paste the same
+   client ID, add any saved-playlist links, and **SYNC PLAYLISTS**. The index is
+   per-browser, so this sync is separate from the one on your desktop.
+
+**Add to Home Screen** (Share → Add to Home Screen on iOS, ⋮ → Install on
+Android) gives it an icon and launches it full-screen with no browser chrome —
+`manifest.webmanifest` and `icons/` exist for that.
+
+Two things worth knowing about phone storage: iOS Safari clears `localStorage`
+for sites you haven't opened in about a week, and the index is per-browser
+anyway — if search comes up empty, tap SYNC again. Your client ID survives
+separately, so it's one tap.
+
+Anything that serves HTTPS works equally well if you'd rather not use Pages —
+`cloudflared tunnel`, `ngrok`, Netlify — just add whichever origin you end up
+with in step 3.
+
+---
+
+## 6. How searching works
 
 | You type | What it does |
 |---|---|
