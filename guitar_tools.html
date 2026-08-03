@@ -8,6 +8,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#1a472a">
 <title>Guitar Tools</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <style>
 :root {
   --bg:     #0d1f2d;
@@ -167,6 +170,81 @@ main { flex: 1; overflow-y: auto; }
 
 /* Shared card */
 .card { background: var(--bg2); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
+/* ─── PLAYLISTS (YouTube Playlist Search) ─────────────────────────────────── */
+.yt-search-wrap { position: relative; margin-bottom: 10px; }
+#yt-query {
+  width: 100%; padding: 13px 38px 13px 14px;
+  background: var(--bg2); border: 1px solid var(--bg3); border-radius: 10px;
+  color: var(--white); font-size: 16px; font-family: inherit;
+}
+#yt-query::placeholder { color: var(--grey); }
+#yt-query:focus { outline: none; border-color: var(--dgreen); }
+/* We draw our own clear button — hide the browser's. */
+#yt-query::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+#yt-clear {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--grey); font-size: 20px;
+  padding: 4px 10px; cursor: pointer; display: none;
+}
+#yt-clear.on { display: block; }
+
+#yt-filter {
+  width: 100%; padding: 9px 12px; margin-bottom: 12px;
+  background: var(--bg2); border: 1px solid var(--bg3); border-radius: 8px;
+  color: var(--lgrey); font-size: 13px; font-family: inherit;
+}
+#yt-filter:focus { outline: none; border-color: var(--dgreen); }
+
+#yt-status { font-size: 11px; color: var(--lgrey); margin-bottom: 12px; line-height: 1.5; }
+#yt-status .warn { color: var(--amber); }
+#yt-status .err  { color: var(--red); }
+
+.yt-btn-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.yt-btn {
+  flex: 1; padding: 11px 8px; border-radius: 10px; border: 1px solid var(--grey);
+  background: var(--bg2); color: var(--lgrey);
+  font-size: 12px; font-weight: 700; letter-spacing: .5px;
+  font-family: inherit; cursor: pointer; transition: all .15s;
+}
+.yt-btn.primary { background: var(--dgreen); border-color: var(--dgreen); color: var(--dim); }
+.yt-btn:disabled { opacity: .45; cursor: default; }
+
+/* Result cards */
+.yt-hit {
+  display: block; background: var(--bg2); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 8px;
+  text-decoration: none; color: inherit; border-left: 3px solid transparent;
+  transition: border-color .15s, background .15s;
+}
+.yt-hit:active { background: var(--bg3); }
+.yt-hit:first-child { border-left-color: var(--green); }
+.yt-hit .t { font-size: 14px; font-weight: 700; color: var(--white); line-height: 1.35; }
+.yt-hit mark { background: none; color: var(--green); font-weight: 700; }
+.yt-hit .m { font-size: 11px; color: var(--lgrey); margin-top: 5px; }
+.yt-hit .m .pl { color: var(--purple); }
+.yt-hit .ch {
+  display: inline-block; margin-top: 6px; font-size: 11px; font-weight: 700;
+  color: var(--amber); background: var(--dim); border-radius: 6px; padding: 3px 8px;
+}
+.yt-hit .sn { font-size: 11px; color: var(--grey); margin-top: 6px; line-height: 1.4; }
+.yt-empty { text-align: center; color: var(--lgrey); font-size: 13px; padding: 30px 10px; line-height: 1.6; }
+
+/* Setup / settings block */
+#yt-setup { background: var(--bg2); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
+#yt-setup .sec-label { font-size: 10px; color: var(--lgrey); letter-spacing: 1px; margin-bottom: 8px; }
+#yt-setup input, #yt-setup textarea {
+  width: 100%; padding: 10px 12px; margin-bottom: 8px;
+  background: var(--dim); border: 1px solid var(--bg3); border-radius: 8px;
+  color: var(--white); font-size: 13px; font-family: inherit;
+  resize: vertical;
+}
+#yt-setup input:focus, #yt-setup textarea:focus { outline: none; border-color: var(--dgreen); }
+#yt-setup p { font-size: 11px; color: var(--grey); line-height: 1.5; }
+#yt-setup a { color: var(--dgreen); }
+.yt-toggle-setup {
+  background: none; border: none; color: var(--grey); font-size: 11px;
+  text-decoration: underline; cursor: pointer; font-family: inherit; padding: 4px 0;
+}
 </style>
 </head>
 <body>
@@ -180,6 +258,7 @@ main { flex: 1; overflow-y: auto; }
   <button class="active" onclick="switchTab('tune')">TUNE</button>
   <button onclick="switchTab('chord')">CHORDS</button>
   <button onclick="switchTab('metro')">METRO</button>
+  <button onclick="switchTab('playlists')">PLAYLISTS</button>
 </nav>
 
 <main>
@@ -256,6 +335,61 @@ main { flex: 1; overflow-y: auto; }
   </div>
   <div class="listen-progress"><div class="listen-fill" id="listen-fill"></div></div>
   <div id="listen-status"></div>
+</div>
+
+<!-- ─── PLAYLISTS PANEL ─────────────────────────────────────────────────── -->
+<div id="playlists-panel" class="panel">
+
+  <div class="yt-search-wrap">
+    <input id="yt-query" type="search" autocomplete="off" autocorrect="off"
+           spellcheck="false" placeholder="song or artist — little wing, hendrix…"
+           oninput="ytOnInput()">
+    <button id="yt-clear" onclick="ytClearQuery()">&times;</button>
+  </div>
+
+  <select id="yt-filter" onchange="ytRunSearch()">
+    <option value="">All playlists</option>
+  </select>
+
+  <div id="yt-status"></div>
+
+  <div class="yt-btn-row">
+    <button class="yt-btn primary" id="yt-sync-btn" onclick="ytSync()">SYNC PLAYLISTS</button>
+    <button class="yt-btn" id="yt-setup-btn" onclick="ytToggleSetup()">SETUP</button>
+  </div>
+
+  <div id="yt-setup" style="display:none">
+    <div class="sec-label">GOOGLE OAUTH CLIENT ID</div>
+    <input id="yt-client-id" type="text" autocomplete="off" spellcheck="false"
+           placeholder="1234-abcd.apps.googleusercontent.com">
+    <div class="yt-btn-row">
+      <button class="yt-btn primary" onclick="ytSaveClientId()">SAVE</button>
+      <button class="yt-btn" onclick="ytSignOut()">SIGN OUT / CLEAR</button>
+    </div>
+
+    <div class="sec-label" style="margin-top:16px">SAVED PLAYLISTS (ONE PER LINE)</div>
+    <textarea id="yt-saved" rows="3" spellcheck="false"
+              placeholder="https://www.youtube.com/playlist?list=PL…"></textarea>
+    <div class="yt-btn-row">
+      <button class="yt-btn primary" onclick="ytSaveSavedPlaylists()">SAVE PLAYLISTS</button>
+    </div>
+    <p style="margin-bottom:14px">
+      Playlists <b>you created</b> are picked up automatically. Playlists you
+      <b>saved from someone else</b> aren't — YouTube's API has no way to list
+      them — so paste their links here once.
+    </p>
+    <p>
+      Create a <b>Web application</b> OAuth client in the
+      <a href="https://console.cloud.google.com/apis/credentials" target="_blank"
+         rel="noopener">Google Cloud Console</a> with the YouTube Data API v3 enabled,
+      and add this page's origin to <b>Authorized JavaScript origins</b>.
+      This page must be served over http://localhost or https — Google refuses
+      OAuth from <code>file://</code>. Your videos are indexed into this browser's
+      local storage only; nothing is sent anywhere else.
+    </p>
+  </div>
+
+  <div id="yt-results"></div>
 </div>
 
 </main>
@@ -857,12 +991,18 @@ function estimateBpm(energy, fps) {
 // ─── Tab switching ────────────────────────────────────────────────────────────
 function switchTab(tab) {
   S.tab = tab;
-  ['tune','chord','metro'].forEach(t => {
+  const TABS = ['tune','chord','metro','playlists'];
+  TABS.forEach(t => {
     document.getElementById(t+'-panel').classList.toggle('active', t===tab);
   });
   document.querySelectorAll('nav button').forEach((b,i) => {
-    b.classList.toggle('active', ['tune','chord','metro'][i] === tab);
+    b.classList.toggle('active', TABS[i] === tab);
   });
+  // Playlist search is offline text search — no microphone needed.
+  if (tab === 'playlists') {
+    document.getElementById('mic-label').textContent = 'youtube playlist search';
+    return;
+  }
   initAudio().then(ok => {
     if (!ok) return;
     if (tab === 'tune')  startTunerLoop();
@@ -881,12 +1021,574 @@ function setVariant(v) {
   buildStringRow();
 }
 
+// ─── YouTube Playlist Search ──────────────────────────────────────────────────
+// The Data API can't search inside your playlists, so we pull them into
+// localStorage once (SYNC) and search that index offline afterwards.
+
+const YT_SCOPE   = 'https://www.googleapis.com/auth/youtube.readonly';
+const YT_API     = 'https://www.googleapis.com/youtube/v3';
+const YT_KEY_CID = 'gt.yt.clientId';
+const YT_KEY_IDX = 'gt.yt.index';
+const YT_KEY_SAVED = 'gt.yt.saved';
+
+// Field weights. A tutorial title is mostly boilerplate, so the song/artist
+// part of it (see ytSongArtist) outranks the raw title.
+const YT_W = { song: 9, title: 6, chapter: 4, channel: 2, playlist: 1.5, desc: 1 };
+const YT_DEAD = ['private video', 'deleted video'];
+
+// Words that appear in tutorial titles no matter which song it is. Stripping
+// them leaves the song and artist. Anything you might legitimately search for
+// (solo, intro, chords, acoustic, fingerstyle…) is deliberately absent, and
+// every word here stays searchable through the full title anyway.
+const YT_NOISE = new Set(['play','plays','playing','played','learn','learning',
+  'guitar','guitars','lesson','lessons','tutorial','tutorials','tab','tabs',
+  'tabbed','tablature','cover','by','w','with','hd','hq','4k','official','video',
+  'ft','feat','featuring','part','pt','episode','ep','free','online','watch','guide']);
+// Stripped as phrases so 'Stairway To Heaven' keeps its 'to'.
+const YT_NOISE_PHRASES = /\b(?:how\s+to\s+play|learn(?:ing)?\s+to\s+play|how\s+to)\b/gi;
+
+function ytWords(text) { return ytFold(text).match(/[a-z0-9']+/g) || []; }
+function ytAllNoise(text) {
+  const w = ytWords(text);
+  return w.length > 0 && w.every(x => YT_NOISE.has(x));
+}
+
+// 'How to Play Little Wing by Jimi Hendrix | Guitar Lesson w/ TAB'
+//   -> 'little wing jimi hendrix'
+function ytSongArtist(title) {
+  const stripped = (title || '')
+    .replace(/[([{][^)\]}]*[)\]}]/g, seg =>
+      ytAllNoise(seg.slice(1, -1)) ? '' : ' ' + seg.slice(1, -1) + ' ')
+    .replace(YT_NOISE_PHRASES, ' ');
+  const kept = stripped.split(/\s*[|•·:]\s*|\s+[-–—]\s+/).filter(seg => !ytAllNoise(seg));
+  const meat = kept.length ? kept.join(' ') : stripped;
+  const words = ytWords(meat).filter(w => !YT_NOISE.has(w));
+  return words.length ? words.join(' ') : ytFold(title);
+}
+
+const YT = {
+  clientId: '', index: null, token: null, tokenExp: 0,
+  tokenClient: null, gisPromise: null, searchTimer: null, syncing: false,
+  saved: []
+};
+
+function ytFold(s) {
+  return (s || '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+}
+function ytEsc(s) {
+  return (s || '').replace(/[&<>"']/g, c =>
+    ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+function ytStatus(html) { document.getElementById('yt-status').innerHTML = html; }
+
+// ─── Storage ─────────────────────────────────────────────────────────────────
+function ytLoadLocal() {
+  YT.clientId = localStorage.getItem(YT_KEY_CID) || '';
+  document.getElementById('yt-client-id').value = YT.clientId;
+  try {
+    YT.saved = JSON.parse(localStorage.getItem(YT_KEY_SAVED) || '[]');
+  } catch (e) { YT.saved = []; }
+  document.getElementById('yt-saved').value = YT.saved.join('\n');
+  try {
+    YT.index = JSON.parse(localStorage.getItem(YT_KEY_IDX) || 'null');
+  } catch (e) { YT.index = null; }
+}
+
+function ytSaveIndex(index) {
+  // localStorage caps out around 5 MB; shed descriptions before giving up.
+  const attempts = [index, ytTrimIndex(index, 300), ytTrimIndex(index, 0)];
+  for (const attempt of attempts) {
+    try {
+      localStorage.setItem(YT_KEY_IDX, JSON.stringify(attempt));
+      YT.index = attempt;
+      return attempt === index ? 'full' : 'trimmed';
+    } catch (e) { /* QuotaExceededError — try a smaller one */ }
+  }
+  YT.index = index;  // keep it in memory at least, for this session
+  return 'memory';
+}
+
+function ytTrimIndex(index, descLen) {
+  const out = { syncedAt: index.syncedAt, playlists: index.playlists, videos: {} };
+  for (const [id, v] of Object.entries(index.videos)) {
+    out.videos[id] = Object.assign({}, v, { d: (v.d || '').slice(0, descLen) });
+  }
+  return out;
+}
+
+// ─── OAuth via Google Identity Services ──────────────────────────────────────
+// Loaded on demand, not in <head>: a blocked/offline accounts.google.com must
+// never hold up the tuner, and most sessions never touch this tab.
+function ytLoadGis() {
+  if (window.google && google.accounts && google.accounts.oauth2)
+    return Promise.resolve();
+  if (YT.gisPromise) return YT.gisPromise;
+
+  YT.gisPromise = new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    el.src = 'https://accounts.google.com/gsi/client';
+    el.async = true;
+    const fail = () => { YT.gisPromise = null; reject(new Error('gis-unavailable')); };
+    const timer = setTimeout(fail, 15000);
+    el.onload = () => {
+      clearTimeout(timer);
+      (window.google && google.accounts && google.accounts.oauth2) ? resolve() : fail();
+    };
+    el.onerror = () => { clearTimeout(timer); fail(); };
+    document.head.appendChild(el);
+  });
+  return YT.gisPromise;
+}
+
+function ytGetToken() {
+  return new Promise((resolve, reject) => {
+    if (!YT.clientId) return reject(new Error('no-client-id'));
+    if (!window.google || !google.accounts || !google.accounts.oauth2)
+      return reject(new Error('gis-unavailable'));
+    if (YT.token && YT.tokenExp > Date.now() + 60000) return resolve(YT.token);
+
+    if (!YT.tokenClient || YT.tokenClient._cid !== YT.clientId) {
+      YT.tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: YT.clientId, scope: YT_SCOPE, callback: () => {}
+      });
+      YT.tokenClient._cid = YT.clientId;
+    }
+    YT.tokenClient.callback = resp => {
+      if (resp.error) return reject(new Error(resp.error));
+      YT.token = resp.access_token;
+      YT.tokenExp = Date.now() + (resp.expires_in || 3600) * 1000;
+      resolve(YT.token);
+    };
+    YT.tokenClient.requestAccessToken({ prompt: YT.token ? '' : 'consent' });
+  });
+}
+
+async function ytApi(path, params, token) {
+  const url = YT_API + '/' + path + '?' + new URLSearchParams(params);
+  const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+  if (!res.ok) {
+    let msg = res.status + '';
+    try {
+      const body = await res.json();
+      msg = (body.error && body.error.message) || msg;
+      if (JSON.stringify(body).includes('quotaExceeded'))
+        msg = 'daily API quota exceeded — your existing index still works';
+    } catch (e) { /* non-JSON error body */ }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+async function ytApiAll(path, params, token) {
+  const items = [];
+  let page = '';
+  do {
+    const call = Object.assign({}, params);
+    if (page) call.pageToken = page;
+    const data = await ytApi(path, call, token);
+    items.push(...(data.items || []));
+    page = data.nextPageToken || '';
+  } while (page);
+  return items;
+}
+
+// ─── Sync ────────────────────────────────────────────────────────────────────
+async function ytSync() {
+  if (YT.syncing) return;
+  if (!YT.clientId) {
+    ytStatus('<span class="warn">Add your OAuth client ID under SETUP first.</span>');
+    ytToggleSetup(true);
+    return;
+  }
+
+  const btn = document.getElementById('yt-sync-btn');
+  YT.syncing = true;
+  btn.disabled = true;
+  btn.textContent = 'SYNCING…';
+
+  try {
+    ytStatus('Connecting to Google…');
+    await ytLoadGis();
+    const token = await ytGetToken();
+    ytStatus('Fetching playlists…');
+
+    const rawPls = await ytApiAll('playlists',
+      { part: 'snippet,contentDetails,status', mine: 'true', maxResults: 50 }, token);
+    const owned = new Set(rawPls.map(p => p.id));
+
+    let missing = 0;
+    if (YT.saved.length) {
+      const wanted = YT.saved.filter(id => !owned.has(id));
+      const found = await ytFetchSavedMeta(wanted, token);
+      found.forEach(p => { p._saved = true; });
+      rawPls.push(...found);
+      missing = wanted.length - found.length;
+    }
+
+    if (!rawPls.length) {
+      ytStatus('<span class="warn">No playlists found. Add saved ones under SETUP.</span>');
+      return;
+    }
+
+    const index = { syncedAt: new Date().toISOString(), playlists: {}, videos: {} };
+
+    for (let i = 0; i < rawPls.length; i++) {
+      const pl = rawPls[i];
+      ytStatus(`Fetching “${ytEsc(pl.snippet.title)}” (${i + 1}/${rawPls.length})…`);
+
+      const items = await ytApiAll('playlistItems',
+        { part: 'snippet,contentDetails', playlistId: pl.id, maxResults: 50 }, token);
+
+      let kept = 0;
+      for (const it of items) {
+        const sn  = it.snippet || {};
+        const vid = sn.resourceId && sn.resourceId.videoId;
+        if (!vid) continue;
+        if (YT_DEAD.includes((sn.title || '').trim().toLowerCase())) continue;
+
+        const rec = index.videos[vid] || (index.videos[vid] = {
+          t: sn.title || '',
+          s: ytSongArtist(sn.title || ''),
+          d: (sn.description || '').slice(0, 1200),
+          c: sn.videoOwnerChannelTitle || '',
+          p: []
+        });
+        if (!rec.p.includes(pl.id)) rec.p.push(pl.id);
+        kept++;
+      }
+      index.playlists[pl.id] = {
+        title: pl.snippet.title,
+        count: kept,
+        privacy: (pl.status || {}).privacyStatus || 'unknown',
+        saved: !!pl._saved,
+        channel: pl.snippet.channelTitle || ''
+      };
+    }
+
+    const mode = ytSaveIndex(index);
+    ytBuildFilter();
+
+    const n = Object.keys(index.videos).length;
+    const p = Object.keys(index.playlists).length;
+    let note = '';
+    if (mode === 'trimmed')
+      note = ' <span class="warn">(descriptions shortened to fit storage)</span>';
+    if (mode === 'memory')
+      note = ' <span class="warn">(too big for storage — kept for this session only)</span>';
+    if (missing)
+      note += ` <span class="warn">${missing} saved playlist(s) were unreachable ` +
+              '— private, deleted, or an auto-generated mix.</span>';
+    ytStatus(`Indexed <b>${n}</b> videos across <b>${p}</b> playlists.${note}`);
+    ytRunSearch();
+  } catch (err) {
+    ytStatus(ytSyncError(err));
+  } finally {
+    YT.syncing = false;
+    btn.disabled = false;
+    btn.textContent = 'SYNC PLAYLISTS';
+  }
+}
+
+function ytSyncError(err) {
+  const m = err && err.message || String(err);
+  if (m === 'no-client-id')
+    return '<span class="warn">Add your OAuth client ID under SETUP first.</span>';
+  if (m === 'gis-unavailable')
+    return '<span class="err">Google sign-in script didn\'t load.</span> ' +
+           'Check your connection, and make sure this page is served over ' +
+           'http://localhost or https (not file://).';
+  if (m === 'popup_closed_by_user' || m === 'access_denied')
+    return '<span class="warn">Sign-in cancelled.</span>';
+  return '<span class="err">Sync failed:</span> ' + ytEsc(m);
+}
+
+function ytSignOut() {
+  if (YT.token && window.google && google.accounts && google.accounts.oauth2)
+    google.accounts.oauth2.revoke(YT.token, () => {});
+  YT.token = null; YT.tokenExp = 0; YT.index = null;
+  localStorage.removeItem(YT_KEY_IDX);
+  ytBuildFilter();
+  ytRunSearch();
+  ytStatus('Signed out and local index cleared.');
+}
+
+// ─── Setup panel ─────────────────────────────────────────────────────────────
+function ytToggleSetup(force) {
+  const box = document.getElementById('yt-setup');
+  const open = force === true || box.style.display === 'none';
+  box.style.display = open ? 'block' : 'none';
+}
+
+function ytSaveClientId() {
+  const val = document.getElementById('yt-client-id').value.trim();
+  YT.clientId = val;
+  YT.token = null; YT.tokenExp = 0; YT.tokenClient = null;
+  if (val) localStorage.setItem(YT_KEY_CID, val);
+  else localStorage.removeItem(YT_KEY_CID);
+  ytStatus(val ? 'Client ID saved. Now tap SYNC PLAYLISTS.'
+               : '<span class="warn">Client ID cleared.</span>');
+}
+
+// ─── Saved playlists (ones you didn't create) ────────────────────────────────
+// The API's 'my playlists' call never returns these, so they're named here
+// once by URL and picked up by every later sync.
+function ytParsePlaylistId(text) {
+  const raw = (text || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  if (m) return m[1];
+  if (/^[A-Za-z0-9_-]{12,}$/.test(raw) && !/^https?:/i.test(raw)) return raw;
+  return null;
+}
+
+function ytSaveSavedPlaylists() {
+  const lines = document.getElementById('yt-saved').value.split('\n');
+  const ids = [], bad = [], mixes = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const id = ytParsePlaylistId(line);
+    if (!id) { bad.push(line.trim()); continue; }
+    if (id.startsWith('RD')) { mixes.push(id); continue; }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  YT.saved = ids;
+  localStorage.setItem(YT_KEY_SAVED, JSON.stringify(ids));
+  document.getElementById('yt-saved').value = ids.join('\n');
+
+  let msg = `${ids.length} saved playlist${ids.length === 1 ? '' : 's'} stored. ` +
+            'Tap SYNC PLAYLISTS to index them.';
+  if (mixes.length) msg += ' <span class="warn">Auto-generated mixes (RD…) ' +
+                           'can\'t be read by the API and were dropped.</span>';
+  if (bad.length) msg += ` <span class="warn">Not a playlist link: ` +
+                         `${ytEsc(bad.join(', '))}</span>`;
+  ytStatus(msg);
+}
+
+async function ytFetchSavedMeta(ids, token) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    const data = await ytApi('playlists',
+      { part: 'snippet,contentDetails,status', id: batch.join(','), maxResults: 50 }, token);
+    out.push(...(data.items || []));
+  }
+  return out;
+}
+
+// ─── Query parsing & scoring (mirrors yt_lesson_search.py) ───────────────────
+function ytParseQuery(raw) {
+  const terms = [], excluded = [];
+  const re = /([-!]?)"([^"]+)"|([-!]?)(\S+)/g;
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    const neg  = m[1] || m[3];
+    const text = ytFold((m[2] || m[4] || '').trim());
+    if (!text) continue;
+    (neg ? excluded : terms).push(text);
+  }
+  return { terms, excluded };
+}
+
+function ytChapters(desc) {
+  const out = [];
+  for (const line of (desc || '').split('\n')) {
+    const m = line.match(/^\s*\(?\[?(\d{1,2}:\d{2}(?::\d{2})?)\]?\)?\s*[-–—:.)\]]*\s*(\S.*?)\s*$/);
+    if (!m) continue;
+    const secs = m[1].split(':').reduce((acc, p) => acc * 60 + parseInt(p, 10), 0);
+    const label = m[2].replace(/^[-–—:|\s]+|[-–—:|\s]+$/g, '');
+    if (label) out.push({ secs, label });
+  }
+  return out;
+}
+
+function ytTermScore(term, hay, weight) {
+  if (!hay) return 0;
+  let hits = 0, at = hay.indexOf(term);
+  while (at !== -1 && hits < 3) { hits++; at = hay.indexOf(term, at + term.length); }
+  if (!hits) return 0;
+  let score = weight * hits / 3;
+  const bounded = new RegExp('(^|[^a-z0-9])' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^a-z0-9])');
+  if (bounded.test(hay)) score += weight * 0.5;
+  return score;
+}
+
+function ytSearchIndex(raw, playlistFilter) {
+  const { terms, excluded } = ytParseQuery(raw);
+  const idx = YT.index;
+  if (!idx) return { terms, hits: [] };
+
+  const hits = [];
+  for (const [vid, v] of Object.entries(idx.videos)) {
+    const plTitles = (v.p || []).map(p => (idx.playlists[p] || {}).title || '');
+    if (playlistFilter && !(v.p || []).includes(playlistFilter)) continue;
+
+    const fT = ytFold(v.t), fC = ytFold(v.c), fD = ytFold(v.d), fP = ytFold(plTitles.join(' '));
+    const fS = v.s || ytSongArtist(v.t);
+    const blob = fT + ' ' + fC + ' ' + fD + ' ' + fP;
+    if (excluded.some(bad => blob.includes(bad))) continue;
+
+    const chapters = ytChapters(v.d);
+    let score = 0, ok = true, chapter = null;
+
+    for (const term of terms) {
+      let best = Math.max(
+        ytTermScore(term, fS, YT_W.song),
+        ytTermScore(term, fT, YT_W.title),
+        ytTermScore(term, fC, YT_W.channel),
+        ytTermScore(term, fP, YT_W.playlist),
+        ytTermScore(term, fD, YT_W.desc)
+      );
+      const hitCh = chapters.find(ch => ytFold(ch.label).includes(term));
+      if (hitCh) {
+        best = Math.max(best, YT_W.chapter);
+        if (!chapter) chapter = hitCh;
+      }
+      if (best === 0) { ok = false; break; }
+      score += best;
+    }
+    if (!ok) continue;
+
+    // A song name leads its title; an incidental word turns up late.
+    if (fS) {
+      let first = -1;
+      for (const t of terms) {
+        const at = fS.indexOf(t);
+        if (at >= 0 && (first < 0 || at < first)) first = at;
+      }
+      if (first >= 0) score += YT_W.song * 0.3 * (1 - first / fS.length);
+    }
+    // Naming a song or artist is the strongest signal there is.
+    const phrase = terms.join(' ');
+    if (terms.length > 1) {
+      if (fS.includes(phrase)) score += YT_W.song * 1.5;
+      else if (terms.every(t => fS.includes(t))) score += YT_W.song * 0.75;
+      if (fT.includes(phrase)) score += YT_W.title;
+    }
+
+    hits.push({ vid, t: v.t, c: v.c, d: v.d, pls: plTitles, chapter, score });
+  }
+
+  hits.sort((a, b) => b.score - a.score || a.t.toLowerCase().localeCompare(b.t.toLowerCase()));
+  return { terms, hits: hits.slice(0, 60) };
+}
+
+// ─── Rendering ───────────────────────────────────────────────────────────────
+function ytHighlight(text, terms) {
+  let html = ytEsc(text);
+  for (const term of terms) {
+    if (term.length < 2) continue;
+    const re = new RegExp('(' + term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    html = html.replace(re, '<mark>$1</mark>');
+  }
+  return html;
+}
+
+function ytFmtTime(secs) {
+  const h = Math.floor(secs / 3600), m = Math.floor(secs % 3600 / 60), s = secs % 60;
+  return h ? `${h}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`
+           : `${m}:${String(s).padStart(2,'0')}`;
+}
+
+function ytSnippet(desc, terms) {
+  const flat = (desc || '').replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  const folded = ytFold(flat);
+  let pos = -1;
+  for (const t of terms) {
+    const at = folded.indexOf(t);
+    if (at >= 0 && (pos < 0 || at < pos)) pos = at;
+  }
+  if (pos < 0) return '';
+  const start = Math.max(0, pos - 40);
+  return (start ? '…' : '') + flat.slice(start, start + 160).trim() + '…';
+}
+
+function ytRunSearch() {
+  const raw = document.getElementById('yt-query').value.trim();
+  const filter = document.getElementById('yt-filter').value;
+  const box = document.getElementById('yt-results');
+  document.getElementById('yt-clear').classList.toggle('on', !!raw);
+
+  if (!YT.index) {
+    box.innerHTML = '<div class="yt-empty">' + (YT.clientId
+      ? 'No playlists indexed yet.<br>Tap <b>SYNC PLAYLISTS</b> to pull them in.'
+      : 'Tap <b>SETUP</b> to add your Google OAuth client ID,<br>then sync your playlists.')
+      + '</div>';
+    return;
+  }
+  if (!raw && !filter) {
+    const n = Object.keys(YT.index.videos).length;
+    const p = Object.keys(YT.index.playlists).length;
+    box.innerHTML = `<div class="yt-empty"><b>${n}</b> videos across <b>${p}</b> playlists.<br>` +
+      'Type a song, an artist, or a teacher.<br>' +
+      '<span style="font-size:11px">Prefix a word with <b>-</b> to exclude it. ' +
+      'Chapter matches jump to the timestamp.</span></div>';
+    return;
+  }
+
+  const { terms, hits } = ytSearchIndex(raw, filter);
+  if (!hits.length) {
+    box.innerHTML = '<div class="yt-empty">Nothing matched.<br>' +
+      '<span style="font-size:11px">Try fewer words, or re-sync if it\'s a new save.</span></div>';
+    return;
+  }
+
+  box.innerHTML = hits.map(h => {
+    const url = 'https://www.youtube.com/watch?v=' + encodeURIComponent(h.vid) +
+                (h.chapter ? '&t=' + h.chapter.secs + 's' : '');
+    const meta = [h.c, h.pls.slice(0, 2).join(' / ')].filter(Boolean);
+    const metaHtml = meta.length
+      ? `<div class="m">${ytEsc(meta[0])}${meta[1] ? ' · <span class="pl">' + ytEsc(meta[1]) + '</span>' : ''}</div>`
+      : '';
+    const chHtml = h.chapter
+      ? `<div class="ch">↳ ${ytFmtTime(h.chapter.secs)} ${ytEsc(h.chapter.label)}</div>` : '';
+    const sn = h.chapter ? '' : ytSnippet(h.d, terms);
+    const snHtml = sn ? `<div class="sn">${ytHighlight(sn, terms)}</div>` : '';
+    return `<a class="yt-hit" href="${url}" target="_blank" rel="noopener">` +
+           `<div class="t">${ytHighlight(h.t, terms)}</div>${metaHtml}${chHtml}${snHtml}</a>`;
+  }).join('');
+}
+
+function ytOnInput() {
+  clearTimeout(YT.searchTimer);
+  YT.searchTimer = setTimeout(ytRunSearch, 120);
+}
+
+function ytClearQuery() {
+  document.getElementById('yt-query').value = '';
+  ytRunSearch();
+  document.getElementById('yt-query').focus();
+}
+
+function ytBuildFilter() {
+  const sel = document.getElementById('yt-filter');
+  const prev = sel.value;
+  const pls = YT.index ? Object.entries(YT.index.playlists) : [];
+  pls.sort((a, b) => a[1].title.toLowerCase().localeCompare(b[1].title.toLowerCase()));
+  sel.innerHTML = '<option value="">All playlists</option>' +
+    pls.map(([id, p]) =>
+      `<option value="${ytEsc(id)}">${p.saved ? '↗ ' : ''}${ytEsc(p.title)} (${p.count})</option>`)
+      .join('');
+  if (prev && YT.index && YT.index.playlists[prev]) sel.value = prev;
+}
+
+function ytInit() {
+  ytLoadLocal();
+  ytBuildFilter();
+  ytRunSearch();
+  if (YT.index && YT.index.syncedAt) {
+    const when = new Date(YT.index.syncedAt);
+    ytStatus(`Last synced ${when.toLocaleDateString()} ${when.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}.`);
+  }
+}
+
 // ─── Init ────────────────────────────────────────────────────────────────────
 window.addEventListener('load', () => {
   resizeGauge();
   window.addEventListener('resize', resizeGauge);
   buildStringRow();
   buildBeatDots();
+  ytInit();
   // Pre-warm audio on first interaction
   document.addEventListener('click', () => {
     if (!S.audioCtx) initAudio();
