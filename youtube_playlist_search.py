@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Search your own YouTube playlists — built for finding guitar lessons.
+"""YouTube Playlist Search — find the lesson you saved, by song or artist.
 
 The YouTube Data API has no "search inside my playlists" endpoint, so this
-tool pulls every playlist you own into a local index (`sync`) and searches
-that index offline (`search`). Searching costs no API quota and works on a
-plane.
+tool pulls your playlists into a local index (`sync`) and searches that index
+offline (`search`). Searching costs no API quota and works on a plane.
+
+Playlists you created are found automatically; playlists you saved from other
+channels have to be named once with `add <url>` — the API offers no way to
+list them.
 
 Stdlib only — no pip install required.
 
 Quick start:
-    python3 yt_lesson_search.py auth      # one-time Google sign-in
-    python3 yt_lesson_search.py sync      # build the local index
-    python3 yt_lesson_search.py sweep picking
+    python3 youtube_playlist_search.py auth      # one-time Google sign-in
+    python3 youtube_playlist_search.py sync      # build the local index
+    python3 youtube_playlist_search.py little wing
 """
 
 from __future__ import annotations
@@ -41,22 +44,45 @@ HOME = os.path.expanduser(os.environ.get("GT_HOME", "~/.guitar-tools"))
 TOKEN_PATH = os.path.join(HOME, "yt_token.json")
 INDEX_PATH = os.path.join(HOME, "yt_index.json")
 CLIENT_PATH = os.path.join(HOME, "client_secret.json")
+SAVED_PATH = os.path.join(HOME, "saved_playlists.json")
 
 AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 API_BASE = "https://www.googleapis.com/youtube/v3"
 SCOPE = "https://www.googleapis.com/auth/youtube.readonly"
 
-# Field weights for ranking. Titles are what you actually remember about a
-# lesson, so they dominate; descriptions are noisy (links, gear lists, socials).
+# Field weights for ranking. A tutorial title is mostly boilerplate, so the
+# song/artist part of it (see song_artist) outranks the raw title; descriptions
+# are the noisiest of all (links, gear lists, socials).
+W_SONG = 9.0
 W_TITLE = 6.0
 W_CHAPTER = 4.0
 W_CHANNEL = 2.0
 W_PLAYLIST = 1.5
 W_DESC = 1.0
 
-INDEX_VERSION = 2
+INDEX_VERSION = 3
 DESC_LIMIT = 4000  # chars of description kept per video
+
+# Words that appear in tutorial titles regardless of which song it is. Stripping
+# them leaves the song and artist, so "little wing" scores against
+# "little wing jimi hendrix" instead of competing with "guitar lesson tab".
+# Deliberately conservative: anything a search might legitimately name (solo,
+# intro, chords, acoustic, fingerstyle…) stays, and every word here is still
+# searchable via the full title field.
+NOISE_WORDS = {
+    "play", "plays", "playing", "played", "learn", "learning", "guitar",
+    "guitars", "lesson", "lessons", "tutorial", "tutorials", "tab", "tabs",
+    "tabbed", "tablature", "cover", "by", "w", "with", "hd", "hq", "4k",
+    "official", "video", "ft", "feat", "featuring", "part", "pt", "episode",
+    "ep", "free", "online", "watch", "guide",
+}
+
+# Stripped as phrases, before single words, so 'Stairway To Heaven' keeps its
+# 'to' while 'How To Play …' loses the whole opener.
+NOISE_PHRASES = re.compile(
+    r"\b(?:how\s+to\s+play|learn(?:ing)?\s+to\s+play|how\s+to)\b", re.I
+)
 
 # Placeholder titles YouTube returns for videos that went away.
 DEAD_TITLES = {"private video", "deleted video", "[private video]", "[deleted video]"}
@@ -104,6 +130,41 @@ class Colors:
         self.hit = "\033[1;33m" if enabled else ""
 
 
+BRACKETS_RE = re.compile(r"[\(\[\{][^)\]\}]*[\)\]\}]")
+SEGMENT_RE = re.compile(r"\s*[|•·:]\s*|\s+[-–—]\s+")
+WORD_RE = re.compile(r"[a-z0-9']+")
+
+
+def song_artist(title: str) -> str:
+    """Reduce a tutorial title to the song and artist words inside it.
+
+    'How to Play Little Wing by Jimi Hendrix | Guitar Lesson w/ TAB'
+        -> 'little wing jimi hendrix'
+
+    Returns folded text — this is a search field, never displayed. Falls back to
+    the whole folded title when a title is nothing but boilerplate.
+    """
+
+    def keep_bracket(match: re.Match) -> str:
+        inner = match.group(0)[1:-1]
+        words = WORD_RE.findall(fold(inner))
+        # '(Oasis)' is the artist; '(Guitar Lesson)' is noise.
+        return "" if words and all(w in NOISE_WORDS for w in words) else " " + inner + " "
+
+    stripped = NOISE_PHRASES.sub(" ", BRACKETS_RE.sub(keep_bracket, title))
+
+    kept = []
+    for segment in SEGMENT_RE.split(stripped):
+        words = WORD_RE.findall(fold(segment))
+        if words and all(w in NOISE_WORDS for w in words):
+            continue  # a whole '| Guitar Lesson' style segment
+        kept.append(segment)
+
+    meat = " ".join(kept) if kept else stripped
+    words = [w for w in WORD_RE.findall(fold(meat)) if w not in NOISE_WORDS]
+    return " ".join(words) if words else fold(title)
+
+
 def fold(text: str) -> str:
     """Lowercase and strip accents so 'Vai' matches 'Vaí' and vice versa."""
     decomposed = unicodedata.normalize("NFKD", text.lower())
@@ -127,7 +188,7 @@ def load_client_config() -> tuple[str, str]:
             f"  Create a Desktop-app OAuth client in Google Cloud Console (YouTube\n"
             f"  Data API v3 enabled), download the JSON, and save it to:\n"
             f"    {CLIENT_PATH}\n"
-            f"  Or set GT_YT_CLIENT_ID / GT_YT_CLIENT_SECRET. See README_youtube.md."
+            f"  Or set GT_YT_CLIENT_ID / GT_YT_CLIENT_SECRET. See YOUTUBE_PLAYLIST_SEARCH.md."
         )
     block = raw.get("installed") or raw.get("web") or raw
     cid = block.get("client_id")
@@ -375,6 +436,102 @@ def fetch_playlists(token: str, include_likes: bool) -> list[dict]:
     return out
 
 
+def fetch_playlists_by_id(ids: list[str], token: str) -> list[dict]:
+    """Metadata for playlists you don't own (saved from other channels).
+
+    `mine=true` only ever returns playlists on your own account, so saved ones
+    have to be named explicitly — that's what `add` is for.
+    """
+    out, missing = [], set(ids)
+    for start in range(0, len(ids), 50):
+        batch = ids[start : start + 50]
+        for item in api_get(
+            "playlists",
+            {"part": "snippet,contentDetails,status", "id": ",".join(batch),
+             "maxResults": 50},
+            token,
+        ).get("items", []):
+            missing.discard(item["id"])
+            snip = item["snippet"]
+            out.append(
+                {
+                    "id": item["id"],
+                    "title": snip["title"],
+                    "description": snip.get("description", ""),
+                    "itemCount": item.get("contentDetails", {}).get("itemCount", 0),
+                    "privacy": item.get("status", {}).get("privacyStatus", "unknown"),
+                    "channel": snip.get("channelTitle", ""),
+                    "saved": True,
+                }
+            )
+    for pid in missing:
+        print(
+            f"  ! {pid} is unavailable — private, deleted, or an auto-generated "
+            f"mix (RD…), which the API can't read.",
+            file=sys.stderr,
+        )
+    return out
+
+
+def load_saved_ids() -> list[str]:
+    return (read_json(SAVED_PATH) or {}).get("ids", [])
+
+
+def save_saved_ids(ids: list[str]) -> None:
+    write_private_json(SAVED_PATH, {"ids": ids})
+
+
+PLAYLIST_ID_RE = re.compile(r"[?&]list=([A-Za-z0-9_-]+)")
+
+
+def parse_playlist_id(text: str) -> str | None:
+    """Accept a full URL, a `list=` param, or a bare playlist ID."""
+    text = text.strip()
+    match = PLAYLIST_ID_RE.search(text)
+    if match:
+        return match.group(1)
+    if re.fullmatch(r"[A-Za-z0-9_-]{12,}", text) and not text.startswith("http"):
+        return text
+    return None
+
+
+def cmd_add(args: argparse.Namespace) -> None:
+    ids = load_saved_ids()
+    added = []
+    for raw in args.playlist:
+        pid = parse_playlist_id(raw)
+        if not pid:
+            print(f"skipped {raw!r} — not a playlist URL or ID", file=sys.stderr)
+            continue
+        if pid.startswith("RD"):
+            print(f"skipped {pid} — auto-generated mixes aren't readable via the API",
+                  file=sys.stderr)
+            continue
+        if pid in ids:
+            print(f"already added: {pid}")
+            continue
+        ids.append(pid)
+        added.append(pid)
+
+    save_saved_ids(ids)
+    if added:
+        print(f"Added {len(added)} playlist(s). Run `sync` to index them.")
+
+
+def cmd_remove(args: argparse.Namespace) -> None:
+    ids = load_saved_ids()
+    gone = []
+    for raw in args.playlist:
+        pid = parse_playlist_id(raw) or raw
+        if pid in ids:
+            ids.remove(pid)
+            gone.append(pid)
+    save_saved_ids(ids)
+    print(f"Removed {len(gone)} playlist(s)." if gone else "Nothing matched.")
+    if gone:
+        print("Run `sync --full` to drop their videos from the index.")
+
+
 def fetch_items(playlist_id: str, token: str) -> list[dict]:
     out = []
     for item in paginate(
@@ -424,8 +581,12 @@ def cmd_sync(args: argparse.Namespace) -> None:
 
     print("Fetching playlists…")
     playlists = fetch_playlists(token, args.include_likes)
+
+    saved_ids = load_saved_ids()
+    if saved_ids:
+        playlists += fetch_playlists_by_id(saved_ids, token)
     if not playlists:
-        die("no playlists found on this account.")
+        die("no playlists found. Add saved ones with `add <playlist url>`.")
 
     videos: dict[str, dict] = {}
     pl_meta: dict[str, dict] = {}
@@ -449,6 +610,7 @@ def cmd_sync(args: argparse.Namespace) -> None:
                     "description": vid.get("description", ""),
                     "channel": vid.get("channel", ""),
                     "publishedAt": vid.get("publishedAt", ""),
+                    "songArtist": vid.get("songArtist") or song_artist(vid["title"]),
                     "addedAt": vid["playlists"][pid],
                 }
                 for vid_id, vid in old_videos.items()
@@ -464,9 +626,13 @@ def cmd_sync(args: argparse.Namespace) -> None:
             "title": pl["title"],
             "itemCount": len(items) if count < 0 else count,
             "privacy": pl["privacy"],
+            "saved": pl.get("saved", False),
+            "channel": pl.get("channel", ""),
         }
 
         for it in items:
+            if "songArtist" not in it:
+                it["songArtist"] = song_artist(it["title"])
             vid = videos.setdefault(
                 it["videoId"],
                 {
@@ -474,6 +640,7 @@ def cmd_sync(args: argparse.Namespace) -> None:
                     "description": it["description"],
                     "channel": it["channel"],
                     "publishedAt": it["publishedAt"],
+                    "songArtist": song_artist(it["title"]),
                     "playlists": {},
                 },
             )
@@ -570,6 +737,7 @@ def search_index(
             continue
 
         f_title = fold(vid["title"])
+        f_song = vid.get("songArtist") or song_artist(vid["title"])
         f_channel = fold(vid.get("channel", ""))
         f_desc = fold(vid.get("description", ""))
         f_pls = fold(" ".join(pl_titles))
@@ -586,6 +754,7 @@ def search_index(
 
         for term in terms:
             best = max(
+                term_score(term, f_song, W_SONG),
                 term_score(term, f_title, W_TITLE),
                 term_score(term, f_channel, W_CHANNEL),
                 term_score(term, f_pls, W_PLAYLIST),
@@ -606,9 +775,25 @@ def search_index(
         if not matched_all or (terms and score == 0.0):
             continue
 
-        # Whole-query-as-phrase in the title is the strongest signal there is.
-        if len(terms) > 1 and " ".join(terms) in f_title:
-            score += W_TITLE
+        # Naming a song or artist is the strongest signal there is: reward the
+        # whole query landing inside the song/artist words, then every term
+        # landing there in any order ("hendrix little wing").
+        # A song name leads its title; an incidental word turns up late. Break
+        # ties by how early the query lands in the song/artist words.
+        if f_song:
+            first = min((p for p in (f_song.find(t) for t in terms) if p >= 0),
+                        default=-1)
+            if first >= 0:
+                score += W_SONG * 0.3 * (1 - first / len(f_song))
+
+        phrase = " ".join(terms)
+        if len(terms) > 1:
+            if phrase in f_song:
+                score += W_SONG * 1.5
+            elif all(t in f_song for t in terms):
+                score += W_SONG * 0.75
+            if phrase in f_title:
+                score += W_TITLE
 
         results.append(
             {
@@ -714,9 +899,13 @@ def cmd_playlists(args: argparse.Namespace) -> None:
     c = Colors(sys.stdout.isatty())
     rows = sorted(index["playlists"].values(), key=lambda p: p["title"].lower())
     for pl in rows:
+        if pl.get("saved"):
+            origin = f"saved from {pl['channel']}" if pl.get("channel") else "saved"
+        else:
+            origin = f"yours, {pl['privacy']}"
         print(
             f"{c.bold}{pl['title']}{c.reset} "
-            f"{c.dim}— {pl['itemCount']} videos, {pl['privacy']}{c.reset}"
+            f"{c.dim}— {pl['itemCount']} videos, {origin}{c.reset}"
         )
     print(f"\n{len(rows)} playlists · {len(index['videos'])} unique videos "
           f"· synced {index.get('syncedAt', '?')}")
@@ -742,18 +931,18 @@ def cmd_auth(args: argparse.Namespace) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="yt_lesson_search.py",
-        description="Search your own YouTube playlists offline.",
+        prog="youtube_playlist_search.py",
+        description="YouTube Playlist Search — search your playlists offline.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent(
             """\
             examples:
               %(prog)s auth
               %(prog)s sync
-              %(prog)s sweep picking
-              %(prog)s "little wing" --playlist lessons
-              %(prog)s bends -beginner --channel "Rhett Shull"
-              %(prog)s pentatonic --open 1
+              %(prog)s little wing
+              %(prog)s "stairway to heaven" --playlist lessons
+              %(prog)s hendrix -beginner --channel "Marty Music"
+              %(prog)s add https://youtube.com/playlist?list=PL…
             """
         ),
     )
@@ -772,6 +961,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     pl = sub.add_parser("playlists", help="list the playlists in your index")
     pl.set_defaults(func=cmd_playlists)
+
+    ad = sub.add_parser(
+        "add",
+        help="index a saved playlist (one you didn't create)",
+        description="Saved playlists aren't returned by the API's 'my playlists' "
+                    "call, so name them once with a URL or ID and every later "
+                    "sync picks them up.",
+    )
+    ad.add_argument("playlist", nargs="+", metavar="URL_OR_ID")
+    ad.set_defaults(func=cmd_add)
+
+    rm = sub.add_parser("remove", help="stop indexing a saved playlist")
+    rm.add_argument("playlist", nargs="+", metavar="URL_OR_ID")
+    rm.set_defaults(func=cmd_remove)
 
     f = sub.add_parser("search", help="search the index (default command)")
     add_search_args(f)
@@ -821,7 +1024,7 @@ def protect_exclusions(argv: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> None:
-    known = {"auth", "sync", "playlists", "search", "-h", "--help"}
+    known = {"auth", "sync", "playlists", "add", "remove", "search", "-h", "--help"}
     # Bare words mean "search for these words".
     if argv and argv[0] not in known and not argv[0].startswith("-"):
         argv = ["search"] + protect_exclusions(argv)

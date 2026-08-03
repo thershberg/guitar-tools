@@ -167,7 +167,7 @@ main { flex: 1; overflow-y: auto; }
 
 /* Shared card */
 .card { background: var(--bg2); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
-/* ─── LESSONS ─────────────────────────────────────────────────────────────── */
+/* ─── PLAYLISTS (YouTube Playlist Search) ─────────────────────────────────── */
 .yt-search-wrap { position: relative; margin-bottom: 10px; }
 #yt-query {
   width: 100%; padding: 13px 38px 13px 14px;
@@ -229,12 +229,13 @@ main { flex: 1; overflow-y: auto; }
 /* Setup / settings block */
 #yt-setup { background: var(--bg2); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
 #yt-setup .sec-label { font-size: 10px; color: var(--lgrey); letter-spacing: 1px; margin-bottom: 8px; }
-#yt-setup input {
+#yt-setup input, #yt-setup textarea {
   width: 100%; padding: 10px 12px; margin-bottom: 8px;
   background: var(--dim); border: 1px solid var(--bg3); border-radius: 8px;
   color: var(--white); font-size: 13px; font-family: inherit;
+  resize: vertical;
 }
-#yt-setup input:focus { outline: none; border-color: var(--dgreen); }
+#yt-setup input:focus, #yt-setup textarea:focus { outline: none; border-color: var(--dgreen); }
 #yt-setup p { font-size: 11px; color: var(--grey); line-height: 1.5; }
 #yt-setup a { color: var(--dgreen); }
 .yt-toggle-setup {
@@ -254,7 +255,7 @@ main { flex: 1; overflow-y: auto; }
   <button class="active" onclick="switchTab('tune')">TUNE</button>
   <button onclick="switchTab('chord')">CHORDS</button>
   <button onclick="switchTab('metro')">METRO</button>
-  <button onclick="switchTab('lessons')">LESSONS</button>
+  <button onclick="switchTab('playlists')">PLAYLISTS</button>
 </nav>
 
 <main>
@@ -333,12 +334,12 @@ main { flex: 1; overflow-y: auto; }
   <div id="listen-status"></div>
 </div>
 
-<!-- ─── LESSONS PANEL ───────────────────────────────────────────────────── -->
-<div id="lessons-panel" class="panel">
+<!-- ─── PLAYLISTS PANEL ─────────────────────────────────────────────────── -->
+<div id="playlists-panel" class="panel">
 
   <div class="yt-search-wrap">
     <input id="yt-query" type="search" autocomplete="off" autocorrect="off"
-           spellcheck="false" placeholder="sweep picking, little wing, -beginner…"
+           spellcheck="false" placeholder="song or artist — little wing, hendrix…"
            oninput="ytOnInput()">
     <button id="yt-clear" onclick="ytClearQuery()">&times;</button>
   </div>
@@ -362,6 +363,18 @@ main { flex: 1; overflow-y: auto; }
       <button class="yt-btn primary" onclick="ytSaveClientId()">SAVE</button>
       <button class="yt-btn" onclick="ytSignOut()">SIGN OUT / CLEAR</button>
     </div>
+
+    <div class="sec-label" style="margin-top:16px">SAVED PLAYLISTS (ONE PER LINE)</div>
+    <textarea id="yt-saved" rows="3" spellcheck="false"
+              placeholder="https://www.youtube.com/playlist?list=PL…"></textarea>
+    <div class="yt-btn-row">
+      <button class="yt-btn primary" onclick="ytSaveSavedPlaylists()">SAVE PLAYLISTS</button>
+    </div>
+    <p style="margin-bottom:14px">
+      Playlists <b>you created</b> are picked up automatically. Playlists you
+      <b>saved from someone else</b> aren't — YouTube's API has no way to list
+      them — so paste their links here once.
+    </p>
     <p>
       Create a <b>Web application</b> OAuth client in the
       <a href="https://console.cloud.google.com/apis/credentials" target="_blank"
@@ -975,16 +988,16 @@ function estimateBpm(energy, fps) {
 // ─── Tab switching ────────────────────────────────────────────────────────────
 function switchTab(tab) {
   S.tab = tab;
-  const TABS = ['tune','chord','metro','lessons'];
+  const TABS = ['tune','chord','metro','playlists'];
   TABS.forEach(t => {
     document.getElementById(t+'-panel').classList.toggle('active', t===tab);
   });
   document.querySelectorAll('nav button').forEach((b,i) => {
     b.classList.toggle('active', TABS[i] === tab);
   });
-  // Lessons is offline text search — no microphone needed.
-  if (tab === 'lessons') {
-    document.getElementById('mic-label').textContent = 'search your playlists';
+  // Playlist search is offline text search — no microphone needed.
+  if (tab === 'playlists') {
+    document.getElementById('mic-label').textContent = 'youtube playlist search';
     return;
   }
   initAudio().then(ok => {
@@ -1005,7 +1018,7 @@ function setVariant(v) {
   buildStringRow();
 }
 
-// ─── LESSONS: search your own YouTube playlists ───────────────────────────────
+// ─── YouTube Playlist Search ──────────────────────────────────────────────────
 // The Data API can't search inside your playlists, so we pull them into
 // localStorage once (SYNC) and search that index offline afterwards.
 
@@ -1013,14 +1026,47 @@ const YT_SCOPE   = 'https://www.googleapis.com/auth/youtube.readonly';
 const YT_API     = 'https://www.googleapis.com/youtube/v3';
 const YT_KEY_CID = 'gt.yt.clientId';
 const YT_KEY_IDX = 'gt.yt.index';
+const YT_KEY_SAVED = 'gt.yt.saved';
 
-// Field weights — titles are what you actually remember about a lesson.
-const YT_W = { title: 6, chapter: 4, channel: 2, playlist: 1.5, desc: 1 };
+// Field weights. A tutorial title is mostly boilerplate, so the song/artist
+// part of it (see ytSongArtist) outranks the raw title.
+const YT_W = { song: 9, title: 6, chapter: 4, channel: 2, playlist: 1.5, desc: 1 };
 const YT_DEAD = ['private video', 'deleted video'];
+
+// Words that appear in tutorial titles no matter which song it is. Stripping
+// them leaves the song and artist. Anything you might legitimately search for
+// (solo, intro, chords, acoustic, fingerstyle…) is deliberately absent, and
+// every word here stays searchable through the full title anyway.
+const YT_NOISE = new Set(['play','plays','playing','played','learn','learning',
+  'guitar','guitars','lesson','lessons','tutorial','tutorials','tab','tabs',
+  'tabbed','tablature','cover','by','w','with','hd','hq','4k','official','video',
+  'ft','feat','featuring','part','pt','episode','ep','free','online','watch','guide']);
+// Stripped as phrases so 'Stairway To Heaven' keeps its 'to'.
+const YT_NOISE_PHRASES = /\b(?:how\s+to\s+play|learn(?:ing)?\s+to\s+play|how\s+to)\b/gi;
+
+function ytWords(text) { return ytFold(text).match(/[a-z0-9']+/g) || []; }
+function ytAllNoise(text) {
+  const w = ytWords(text);
+  return w.length > 0 && w.every(x => YT_NOISE.has(x));
+}
+
+// 'How to Play Little Wing by Jimi Hendrix | Guitar Lesson w/ TAB'
+//   -> 'little wing jimi hendrix'
+function ytSongArtist(title) {
+  const stripped = (title || '')
+    .replace(/[([{][^)\]}]*[)\]}]/g, seg =>
+      ytAllNoise(seg.slice(1, -1)) ? '' : ' ' + seg.slice(1, -1) + ' ')
+    .replace(YT_NOISE_PHRASES, ' ');
+  const kept = stripped.split(/\s*[|•·:]\s*|\s+[-–—]\s+/).filter(seg => !ytAllNoise(seg));
+  const meat = kept.length ? kept.join(' ') : stripped;
+  const words = ytWords(meat).filter(w => !YT_NOISE.has(w));
+  return words.length ? words.join(' ') : ytFold(title);
+}
 
 const YT = {
   clientId: '', index: null, token: null, tokenExp: 0,
-  tokenClient: null, gisPromise: null, searchTimer: null, syncing: false
+  tokenClient: null, gisPromise: null, searchTimer: null, syncing: false,
+  saved: []
 };
 
 function ytFold(s) {
@@ -1036,6 +1082,10 @@ function ytStatus(html) { document.getElementById('yt-status').innerHTML = html;
 function ytLoadLocal() {
   YT.clientId = localStorage.getItem(YT_KEY_CID) || '';
   document.getElementById('yt-client-id').value = YT.clientId;
+  try {
+    YT.saved = JSON.parse(localStorage.getItem(YT_KEY_SAVED) || '[]');
+  } catch (e) { YT.saved = []; }
+  document.getElementById('yt-saved').value = YT.saved.join('\n');
   try {
     YT.index = JSON.parse(localStorage.getItem(YT_KEY_IDX) || 'null');
   } catch (e) { YT.index = null; }
@@ -1161,8 +1211,19 @@ async function ytSync() {
 
     const rawPls = await ytApiAll('playlists',
       { part: 'snippet,contentDetails,status', mine: 'true', maxResults: 50 }, token);
+    const owned = new Set(rawPls.map(p => p.id));
+
+    let missing = 0;
+    if (YT.saved.length) {
+      const wanted = YT.saved.filter(id => !owned.has(id));
+      const found = await ytFetchSavedMeta(wanted, token);
+      found.forEach(p => { p._saved = true; });
+      rawPls.push(...found);
+      missing = wanted.length - found.length;
+    }
+
     if (!rawPls.length) {
-      ytStatus('<span class="warn">No playlists found on this account.</span>');
+      ytStatus('<span class="warn">No playlists found. Add saved ones under SETUP.</span>');
       return;
     }
 
@@ -1184,6 +1245,7 @@ async function ytSync() {
 
         const rec = index.videos[vid] || (index.videos[vid] = {
           t: sn.title || '',
+          s: ytSongArtist(sn.title || ''),
           d: (sn.description || '').slice(0, 1200),
           c: sn.videoOwnerChannelTitle || '',
           p: []
@@ -1194,7 +1256,9 @@ async function ytSync() {
       index.playlists[pl.id] = {
         title: pl.snippet.title,
         count: kept,
-        privacy: (pl.status || {}).privacyStatus || 'unknown'
+        privacy: (pl.status || {}).privacyStatus || 'unknown',
+        saved: !!pl._saved,
+        channel: pl.snippet.channelTitle || ''
       };
     }
 
@@ -1208,6 +1272,9 @@ async function ytSync() {
       note = ' <span class="warn">(descriptions shortened to fit storage)</span>';
     if (mode === 'memory')
       note = ' <span class="warn">(too big for storage — kept for this session only)</span>';
+    if (missing)
+      note += ` <span class="warn">${missing} saved playlist(s) were unreachable ` +
+              '— private, deleted, or an auto-generated mix.</span>';
     ytStatus(`Indexed <b>${n}</b> videos across <b>${p}</b> playlists.${note}`);
     ytRunSearch();
   } catch (err) {
@@ -1259,6 +1326,52 @@ function ytSaveClientId() {
                : '<span class="warn">Client ID cleared.</span>');
 }
 
+// ─── Saved playlists (ones you didn't create) ────────────────────────────────
+// The API's 'my playlists' call never returns these, so they're named here
+// once by URL and picked up by every later sync.
+function ytParsePlaylistId(text) {
+  const raw = (text || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/[?&]list=([A-Za-z0-9_-]+)/);
+  if (m) return m[1];
+  if (/^[A-Za-z0-9_-]{12,}$/.test(raw) && !/^https?:/i.test(raw)) return raw;
+  return null;
+}
+
+function ytSaveSavedPlaylists() {
+  const lines = document.getElementById('yt-saved').value.split('\n');
+  const ids = [], bad = [], mixes = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const id = ytParsePlaylistId(line);
+    if (!id) { bad.push(line.trim()); continue; }
+    if (id.startsWith('RD')) { mixes.push(id); continue; }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  YT.saved = ids;
+  localStorage.setItem(YT_KEY_SAVED, JSON.stringify(ids));
+  document.getElementById('yt-saved').value = ids.join('\n');
+
+  let msg = `${ids.length} saved playlist${ids.length === 1 ? '' : 's'} stored. ` +
+            'Tap SYNC PLAYLISTS to index them.';
+  if (mixes.length) msg += ' <span class="warn">Auto-generated mixes (RD…) ' +
+                           'can\'t be read by the API and were dropped.</span>';
+  if (bad.length) msg += ` <span class="warn">Not a playlist link: ` +
+                         `${ytEsc(bad.join(', '))}</span>`;
+  ytStatus(msg);
+}
+
+async function ytFetchSavedMeta(ids, token) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    const data = await ytApi('playlists',
+      { part: 'snippet,contentDetails,status', id: batch.join(','), maxResults: 50 }, token);
+    out.push(...(data.items || []));
+  }
+  return out;
+}
+
 // ─── Query parsing & scoring (mirrors yt_lesson_search.py) ───────────────────
 function ytParseQuery(raw) {
   const terms = [], excluded = [];
@@ -1307,6 +1420,7 @@ function ytSearchIndex(raw, playlistFilter) {
     if (playlistFilter && !(v.p || []).includes(playlistFilter)) continue;
 
     const fT = ytFold(v.t), fC = ytFold(v.c), fD = ytFold(v.d), fP = ytFold(plTitles.join(' '));
+    const fS = v.s || ytSongArtist(v.t);
     const blob = fT + ' ' + fC + ' ' + fD + ' ' + fP;
     if (excluded.some(bad => blob.includes(bad))) continue;
 
@@ -1315,6 +1429,7 @@ function ytSearchIndex(raw, playlistFilter) {
 
     for (const term of terms) {
       let best = Math.max(
+        ytTermScore(term, fS, YT_W.song),
         ytTermScore(term, fT, YT_W.title),
         ytTermScore(term, fC, YT_W.channel),
         ytTermScore(term, fP, YT_W.playlist),
@@ -1329,7 +1444,23 @@ function ytSearchIndex(raw, playlistFilter) {
       score += best;
     }
     if (!ok) continue;
-    if (terms.length > 1 && fT.includes(terms.join(' '))) score += YT_W.title;
+
+    // A song name leads its title; an incidental word turns up late.
+    if (fS) {
+      let first = -1;
+      for (const t of terms) {
+        const at = fS.indexOf(t);
+        if (at >= 0 && (first < 0 || at < first)) first = at;
+      }
+      if (first >= 0) score += YT_W.song * 0.3 * (1 - first / fS.length);
+    }
+    // Naming a song or artist is the strongest signal there is.
+    const phrase = terms.join(' ');
+    if (terms.length > 1) {
+      if (fS.includes(phrase)) score += YT_W.song * 1.5;
+      else if (terms.every(t => fS.includes(t))) score += YT_W.song * 0.75;
+      if (fT.includes(phrase)) score += YT_W.title;
+    }
 
     hits.push({ vid, t: v.t, c: v.c, d: v.d, pls: plTitles, chapter, score });
   }
@@ -1377,7 +1508,7 @@ function ytRunSearch() {
 
   if (!YT.index) {
     box.innerHTML = '<div class="yt-empty">' + (YT.clientId
-      ? 'No lessons indexed yet.<br>Tap <b>SYNC PLAYLISTS</b> to pull them in.'
+      ? 'No playlists indexed yet.<br>Tap <b>SYNC PLAYLISTS</b> to pull them in.'
       : 'Tap <b>SETUP</b> to add your Google OAuth client ID,<br>then sync your playlists.')
       + '</div>';
     return;
@@ -1386,7 +1517,7 @@ function ytRunSearch() {
     const n = Object.keys(YT.index.videos).length;
     const p = Object.keys(YT.index.playlists).length;
     box.innerHTML = `<div class="yt-empty"><b>${n}</b> videos across <b>${p}</b> playlists.<br>` +
-      'Type a song, a technique, or a teacher.<br>' +
+      'Type a song, an artist, or a teacher.<br>' +
       '<span style="font-size:11px">Prefix a word with <b>-</b> to exclude it. ' +
       'Chapter matches jump to the timestamp.</span></div>';
     return;
@@ -1433,7 +1564,8 @@ function ytBuildFilter() {
   pls.sort((a, b) => a[1].title.toLowerCase().localeCompare(b[1].title.toLowerCase()));
   sel.innerHTML = '<option value="">All playlists</option>' +
     pls.map(([id, p]) =>
-      `<option value="${ytEsc(id)}">${ytEsc(p.title)} (${p.count})</option>`).join('');
+      `<option value="${ytEsc(id)}">${p.saved ? '↗ ' : ''}${ytEsc(p.title)} (${p.count})</option>`)
+      .join('');
   if (prev && YT.index && YT.index.playlists[prev]) sel.value = prev;
 }
 
