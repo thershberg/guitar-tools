@@ -19,3 +19,14 @@ Served from GitHub Pages (Settings → Pages → deploy from `main`, root):
 Add to Home Screen for a full-screen app. Playlist search needs
 `https://thershberg.github.io` listed under *Authorized JavaScript origins* on
 your Google OAuth client — see the setup doc.
+
+## `/school-inbox` (Claude Code skill)
+
+`.claude/skills/school-inbox/` — reads new email from the kids' schools, lists
+the action points in each, adds calendar reminders, drafts replies, and (with
+approval) sends them or fills in portal forms. Run `/school-inbox` in Claude
+Code with the Gmail, Google Calendar and Google Drive connectors on.
+
+Family details (schools, senders, kids, caregiver) are deliberately **not** in
+this public repo: the skill reads them from a private Google Doc in your Drive
+titled *School Inbox – Family Profile*.
